@@ -206,16 +206,20 @@ class JMFPath:
 
 @dataclass
 class JMFEntityRenderData:
-	renderamt: int = 0
-	rendercolor: JMFColor = None
-	rendermode: int = None
-	renderfx: int = 0
+	# Normal		- 256		0b100000000				[8]
+    # Color/Texture	- 262245	0b1000000000001100101	[0, 2, 5, 6, 18]
+    # Glow/Additive	- 37		0b100101				[0, 2, 5]
+    # Solid			- 262501	0b111101101010111001	[0, 3, 4, 5, 7, 9, 11, 12, 14, 15, 16, 17]
+	editorRenderFlags: int = 0
+	renderColor: JMFColor = None # rendercolor + renderamt
+	renderMode: int = None
+	renderFx: int = 0
 
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
-		self.renderamt = dataReader.read( "<I" )
-		self.rendercolor = JMFColor( dataReader )
-		self.rendermode = dataReader.read( "<I" )
-		self.renderfx = dataReader.read( "<I" )
+		self.editorRenderFlags = dataReader.read( "<I" )
+		self.renderColor = JMFColor( dataReader )
+		self.renderMode = dataReader.read( "<I" )
+		self.renderFx = dataReader.read( "<I" )
 
 @dataclass
 class JMFEntityParams:
