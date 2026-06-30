@@ -1,0 +1,529 @@
+# JMF deserializer
+# Tested of JMF v122 and JMF v121
+# JMFVertex struct was taken from https://twhl.info/wiki/page/Specification:_JMF
+
+from dataclasses import dataclass
+import struct
+
+class DataReader:
+	def __init__( self, buf: bytes ):
+		self.buf = buf
+		self.off = 0
+
+	def resetRead( self ):
+		self.off = 0
+
+	def bufAtOffset( self ):
+		return self.buf[self.off:]
+
+	def getBuf( self ):
+		return self.buf
+
+	def read( self, fmt: str ):
+		s = struct.calcsize( fmt )
+		v = struct.unpack_from( fmt, self.buf, self.off )
+		self.off += s
+		return v[0] if len(v) == 1 else v
+
+
+@dataclass
+class JMFString:
+	length: int = 0
+	string: str = None
+
+	def __init__( self, dataReader: DataReader ):
+		self.length = dataReader.read( "<i" )
+
+		if ( self.length != -1 ): # Length can be -1 this means we need to skip reading the string data
+			self.string = dataReader.read( f"<{self.length}s" ).decode( "utf-8", errors="ignore" )
+
+	def __str__( self ):
+		return self.string
+
+@dataclass
+class JMFColor:
+	r: int = 0
+	g: int = 0
+	b: int = 0
+	a: int = 0
+
+	def __init__( self, dataReader: DataReader ):
+		color = dataReader.read( ">I" )
+
+		self.r = ( color >> 24 ) & 0xFF
+		self.g = ( color >> 16 ) & 0xFF
+		self.b = ( color >> 8  ) & 0xFF
+		self.a = ( color >> 0  ) & 0xFF
+
+@dataclass
+class JMFVector2D:
+	x: float = 0
+	y: float = 0
+
+	def __init__( self, dataReader: DataReader ):
+		self.x = dataReader.read( "<f" )
+		self.y = dataReader.read( "<f" )
+
+@dataclass
+class JMFVector3D:
+	x: float = 0
+	y: float = 0
+	z: float = 0
+
+	def __init__( self, dataReader: DataReader ):
+		self.x = dataReader.read( "<f" )
+		self.y = dataReader.read( "<f" )
+		self.z = dataReader.read( "<f" )
+
+@dataclass
+class JMFKeyValue:
+	key: JMFString = None
+	value: JMFString = None
+
+	def __init__( self, dataReader: DataReader ):
+		self.key = JMFString( dataReader )
+		self.value = JMFString( dataReader )
+
+@dataclass
+class JMFBackgroundImage:
+	filePath: JMFString = None
+	imageScale: float = 0 # double in C
+	imageBrightness: int = 255 # Alpha [1-255]
+	imageFiltering: int = 0 # 0 - No filtering; 1 - Linear filtering
+	invertImageColors: int = 0
+	imageXOffset: int = 0
+	imageYOffset: int = 0
+	gap: float = 0 # TODO
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.filePath = JMFString( dataReader )
+		self.imageScale = dataReader.read( "<d" )
+		self.imageBrightness = dataReader.read( "<I" )
+		self.imageFiltering = dataReader.read( "<I" )
+		self.invertImageColors = dataReader.read( "<I" )
+		self.imageXOffset = dataReader.read( "<i" )
+		self.imageYOffset = dataReader.read( "<i" )
+		self.gap = dataReader.read( "<f" ) # TODO Something related to editor position?
+
+@dataclass
+class JMFGroup:
+	groupId: int = 0
+	parentGroupId: int = 0
+	editorFlags: int = 0
+	objectCount: int = 0
+	editorColor: JMFColor = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.groupId = dataReader.read( "<i" )
+		self.parentGroupId = dataReader.read( "<i" )
+		self.editorFlags = dataReader.read( "<i" )
+		self.objectCount = dataReader.read( "<i" )
+		self.editorColor = JMFColor( dataReader )
+
+@dataclass
+class JMFVisGroup:
+	groupName: JMFString = None
+	groupId: int = 0
+	editorColor: JMFColor = None
+	isVisible: int = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.groupName = JMFString( dataReader )
+		self.groupId = dataReader.read( "<i" )
+		self.editorColor = JMFColor( dataReader )
+		self.isVisible = dataReader.read( "<c" )[0]
+		assert( self.isVisible >= 0 and self.isVisible <= 1 )
+
+@dataclass
+class JMFCamera:
+	startPos: JMFVector3D = None
+	endPos: JMFVector3D = None
+	editorFlags: int = 0
+	editorColor: JMFColor = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.startPos = JMFVector3D( dataReader )
+		self.endPos = JMFVector3D( dataReader )
+		self.editorFlags = dataReader.read( "<I" )
+		self.editorColor = JMFColor( dataReader )
+
+@dataclass
+class JMFNode:
+	nameOverride: JMFString = None
+	fireEntityOnPass: JMFString = None
+	origin: JMFVector3D = None
+	angles: JMFVector3D = None
+	editorFlags: int = 0
+	editorColor: JMFColor = None
+	keyValueCount: int = 0
+	keyValues: list[JMFKeyValue] = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.nameOverride = JMFString( dataReader )
+		self.fireEntityOnPass = JMFString( dataReader )
+		self.origin = JMFVector3D( dataReader )
+		self.angles = JMFVector3D( dataReader )
+		self.editorFlags = dataReader.read( "<I" )
+		self.editorColor = JMFColor( dataReader )
+		self.keyValueCount = dataReader.read( "<I" )
+		self.keyValues = []
+		for i in range( 0, self.keyValueCount ):
+			self.keyValues.append( JMFKeyValue( dataReader ) )
+
+@dataclass
+class JMFPath:
+	classname: JMFString = None
+	name: JMFString = None
+	direction: int = 0 # 0 - One way; 1 - Circular; 2 - Ping-pong
+	editorFlags: int = 0
+	editorColor: JMFColor = None
+	nodeCount: int = 0
+	nodes: list[JMFNode] = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.classname = JMFString( dataReader )
+		self.name = JMFString( dataReader )
+		self.direction = dataReader.read( "<I" )
+		self.editorFlags = dataReader.read( "<I" )
+		self.editorColor = JMFColor( dataReader )
+		self.nodeCount = dataReader.read( "<I" )
+		self.nodes = []
+		for i in range( 0, self.nodeCount ):
+			self.nodes.append( JMFNode( dataReader, jmfVersion ) )
+
+@dataclass
+class JMFEntityRenderData:
+	renderamt: int = 0
+	rendercolor: JMFColor = None
+	rendermode: int = None
+	renderfx: int = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.renderamt = dataReader.read( "<I" )
+		self.rendercolor = JMFColor( dataReader )
+		self.rendermode = dataReader.read( "<I" )
+		self.renderfx = dataReader.read( "<I" )
+
+@dataclass
+class JMFEntityParams:
+	body: int = 0 # short in C
+	skin: int = 0 # short in C
+	sequence: int = 0
+	framerate: float = 0
+	scale: float = 0
+	radius: float = 0
+	#int[7]
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.body = dataReader.read( "<H" )
+		self.skin = dataReader.read( "<H" )
+		self.sequence = dataReader.read( "<I" )
+		self.framerate = dataReader.read( "<f" )
+		self.scale = dataReader.read( "<f" )
+		if jmfVersion >= 114:
+			self.radius = dataReader.read( "<f" )
+			dataReader.read( "<28c" ) # int[7]
+
+@dataclass
+class JMFTexDef:
+	rightAxis: JMFVector3D = None
+	xShift: float = 0 # Texture X shift
+	bottomAxis: JMFVector3D = None
+	yShift: float = 0 # Texture Y shift
+	scale: JMFVector2D = None # Texture scale
+	rotation: float = 0 # Texture rotation degree
+	textureAlignmentFlags: int = 0 # 1 - World-only; 3 - World + Face
+	#int[3]
+	surfaceFlags: int = 0
+	textureName: str = None # Texture name
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.rightAxis = JMFVector3D( dataReader )
+		self.xShift = dataReader.read( "<f" )
+		self.bottomAxis = JMFVector3D( dataReader )
+		self.yShift = dataReader.read( "<f" )
+		self.scale = JMFVector2D( dataReader )
+		self.rotation = dataReader.read( "<f" )
+		self.textureAlignmentFlags = dataReader.read( "<I" )
+		dataReader.read( "<12c" ) # int[3]
+		self.surfaceFlags = dataReader.read( "<I" )
+		self.textureName = dataReader.read( "<64s" ).decode( "utf-8", errors="ignore" )
+
+@dataclass
+class JMFSurfaceData:
+	normal: JMFVector3D = None
+	dist: float = None
+	alignedAxis: int = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.normal = JMFVector3D( dataReader )
+		self.dist = dataReader.read( "<f" )
+		self.alignedAxis = dataReader.read( "<I" )
+
+@dataclass
+class JMFVertex:
+	coords: JMFVector3D = None
+	uv: JMFVector2D = None
+	selectionState: int = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.coords = JMFVector3D( dataReader )
+		self.uv = JMFVector2D( dataReader )
+		self.selectionState = dataReader.read( "<I" )
+
+@dataclass
+class JMFFace:
+	faceFlags: int = 0
+	vertexCount: int = 0
+
+	texDef: JMFTexDef = None
+
+	surfaceData: JMFSurfaceData = None
+
+	vertices: list[JMFVertex] = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.faceFlags = dataReader.read( "<I" )
+		self.vertexCount = dataReader.read( "<I" )
+		if jmfVersion <= 117: # 124 bytes
+			print( "TODO: unsupported texdef parsing for JMF117" )
+		else: # 128 bytes
+			self.texDef = JMFTexDef( dataReader, jmfVersion )
+		self.surfaceData = JMFSurfaceData( dataReader, jmfVersion )
+		self.vertices = []
+		for i in range( 0, self.vertexCount ):
+			self.vertices.append( JMFVertex( dataReader, jmfVersion ) )
+
+@dataclass
+class JMFMesh:
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		print( "ERROR: Meshes are not supported!" )
+		pass
+
+@dataclass
+class JMFBrush:
+	meshCount: int = 0
+
+	editorFlags: int = 0
+	groupId: int = 0
+	parentGroupId: int = 0
+	editorColor: JMFColor = None
+
+	visGroupCount: int = 0
+	visGroups: list[int] = None
+
+	faceCount: int = 0
+	faces: list[JMFFace] = None
+
+	meshes: list[JMFMesh] = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.meshCount = dataReader.read( "<I" )
+
+		self.editorFlags = dataReader.read( "<I" )
+		self.groupId = dataReader.read( "<I" )
+		self.parentGroupId = dataReader.read( "<I" )
+		self.editorColor = JMFColor( dataReader )
+
+		self.visGroupCount = dataReader.read( "<I" )
+		self.visGroups = []
+		for i in range( 0, self.visGroupCount ):
+			self.visGroups.append( dataReader.read( "<I" ) )
+
+		self.faceCount = dataReader.read( "<I" )
+		self.faces = []
+		for i in range( 0, self.faceCount ):
+			self.faces.append( JMFFace( dataReader, jmfVersion ) )
+
+		self.meshes = []
+		for i in range( 0, self.meshCount ):
+			self.meshes.append( JMFMesh( dataReader, jmfVersion ) )
+
+@dataclass
+class JMFEntity:
+	classname: JMFString = None
+	origin: JMFVector3D = None
+	editorFlags: int = 0
+	groupId: int = 0
+	parentGroupId: int = 0
+	editorColor: JMFColor = None
+
+	key_spawnflags: JMFString = None
+	key_origin: JMFString = None		# JMF >= 113
+	key_angles: JMFString = None		# JMF >= 113
+	key_scale: JMFString = None			# JMF >= 113
+	key_target: JMFString = None		# JMF >= 116
+	key_targetname: JMFString = None	# JMF >= 116
+	key_skyname: JMFString = None		# JMF >= 117
+	key_model_1: JMFString = None		# JMF >= 119
+	key_model_2: JMFString = None		# JMF >= 119
+	key_texture: JMFString = None		# JMF >= 119
+	key_model_3: JMFString = None		# JMF >= 119
+	key_model_4: JMFString = None		# JMF >= 119
+	key_script: JMFString = None		# JMF >= 121
+
+	spawnflags: int = 0
+	angles: JMFVector3D = None
+
+	renderData: JMFEntityRenderData = None
+
+	params: JMFEntityParams = None
+
+	keyValueCount: int = 0
+	keyValues: list[JMFKeyValue] = None
+
+	visGroupCount: int = 0
+	visGroups: list[int] = None
+
+	brushCount: int = 0
+	brushes: list[JMFBrush] = None
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.classname = JMFString( dataReader )
+		self.origin = JMFVector3D( dataReader )
+		self.editorFlags = dataReader.read( "<I" )
+		self.groupId = dataReader.read( "<I" )
+		self.parentGroupId = dataReader.read( "<I" )
+		self.editorColor = JMFColor( dataReader )
+
+		self.key_spawnflags = JMFString( dataReader )
+		if jmfVersion >= 113:
+			self.key_origin = JMFString( dataReader )
+			self.key_angles = JMFString( dataReader )
+			# askForVersion113BugWorkaround
+			self.key_scale = JMFString( dataReader )
+		if jmfVersion >= 116:
+			self.key_targetname = JMFString( dataReader )
+			self.key_target = JMFString( dataReader )
+		if jmfVersion >= 117:
+			self.key_skyname = JMFString( dataReader )
+		if jmfVersion >= 119:
+			self.key_model_1 = JMFString( dataReader )
+			self.key_model_2 = JMFString( dataReader )
+			self.key_texture = JMFString( dataReader )
+			self.key_model_3 = JMFString( dataReader )
+			self.key_model_4 = JMFString( dataReader )
+		if jmfVersion >= 121:
+			self.key_script = JMFString( dataReader )
+
+		self.spawnflags = dataReader.read( "<I" )
+		self.angles = JMFVector3D( dataReader )
+
+		# Entity RenderData
+		self.renderData = JMFEntityRenderData( dataReader, jmfVersion )
+
+		if jmfVersion <= 114: # 16 bytes
+			print( "TODO: unsupported entity kv parsing for JMF114" )
+			print( dataReader.read( "<16c" ) )
+		else: # 48 bytes
+			self.params = JMFEntityParams( dataReader, jmfVersion )
+
+		self.keyValueCount = dataReader.read( "<I" )
+		assert( self.keyValueCount < 32000 )
+
+		self.keyValues = []
+		for i in range( 0, self.keyValueCount ):
+			self.keyValues.append( JMFKeyValue( dataReader ) )
+
+		self.visGroupCount = dataReader.read( "<I" )
+		self.visGroups = []
+		for i in range( 0, self.visGroupCount ):
+			self.visGroups.append( dataReader.read( "<I" ) )
+
+		self.brushCount = dataReader.read( "<I" )
+		self.brushes = []
+		for i in range( 0, self.brushCount ):
+			self.brushes.append( JMFBrush( dataReader, jmfVersion ) )
+
+@dataclass
+class JMFHeader:
+	magic: int = 0
+	version: int = 0
+
+	hasExportPath: int = 0 # Was the map ever exported?
+	exportPath: JMFString = None # Map export path
+
+	backgroundImages: list[JMFBackgroundImage] = None # List of background images (NOTE: There's always 3 of them even if they were never set)
+
+	groupCount: int = 0
+	groups: list[JMFGroup] = None
+
+	visGroupCount: int = 0
+	visGroups: list[JMFVisGroup] = None
+
+	cordonBoxMin: JMFVector3D = None
+	cordonBoxMax: JMFVector3D = None
+
+	cameraCount: int = 0
+	cameras: list[JMFCamera] = None
+
+	pathCount: int = 0
+	paths: list[JMFPath] = None
+
+	entities: list[JMFEntity] = None
+
+if __name__ == "__main__":
+	with open( "mapsrc.jmf", "rb" ) as f:
+		dataReader = DataReader( f.read() )
+
+	jmfHeader = JMFHeader()
+
+	# Magic
+	jmfHeader.magic = dataReader.read( "<I" )
+	assert( jmfHeader.magic == 0x464D484A ) # LE JHMF
+
+	# Version
+	jmfHeader.version = dataReader.read( "<I" )
+	assert( jmfHeader.version == 122 )
+
+	# Export path (Since JMF114)
+	if jmfHeader.version >= 114:
+		jmfHeader.hasExportPath = dataReader.read( "<I" )
+		assert( 0 <= jmfHeader.hasExportPath <= 1 )
+
+		if jmfHeader.hasExportPath != 0:
+			jmfHeader.exportPath = JMFString( dataReader )
+
+	# Background images (Since JMF122)
+	if jmfHeader.version >= 122:
+		jmfHeader.backgroundImages = []
+		for i in range( 0, 3 ):
+			jmfHeader.backgroundImages.append( JMFBackgroundImage( dataReader, jmfHeader.version ) )
+
+	# Brush/Entity groups
+	jmfHeader.groupCount = dataReader.read( "<I" )
+	jmfHeader.groups = []
+	for i in range( 0, jmfHeader.groupCount ):
+		jmfHeader.groups.append( JMFGroup( dataReader, jmfHeader.version ) )
+
+	# Vis groups
+	jmfHeader.visGroupCount = dataReader.read( "<I" )
+	jmfHeader.visGroups = []
+	for i in range( 0, jmfHeader.visGroupCount ):
+		jmfHeader.visGroups.append( JMFVisGroup( dataReader, jmfHeader.version ) )
+
+	# Cordon box
+	jmfHeader.cordonBoxMin = JMFVector3D( dataReader )
+	jmfHeader.cordonBoxMax = JMFVector3D( dataReader )
+
+	# Cameras
+	jmfHeader.cameraCount = dataReader.read( "<I" )
+	jmfHeader.cameras = []
+	for i in range( 0, jmfHeader.cameraCount ):
+		jmfHeader.cameras.append( JMFCamera( dataReader, jmfHeader.version ) )
+
+	# Path Nodes
+	jmfHeader.pathCount = dataReader.read( "<I" )
+	jmfHeader.paths = []
+	for i in range( 0, jmfHeader.pathCount ):
+		jmfHeader.paths.append( JMFPath( dataReader, jmfHeader.version ) )
+
+	# Entities
+	jmfHeader.entities = []
+	while dataReader.bufAtOffset(): # Read until EOF
+		jmfHeader.entities.append( JMFEntity( dataReader, jmfHeader.version ) )
+
+	print( jmfHeader )
+
+	for ent in jmfHeader.entities:
+		print( ent )
