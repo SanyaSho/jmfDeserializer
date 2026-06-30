@@ -1,9 +1,17 @@
-# JMF deserializer
-# Tested of JMF v122 and JMF v121
+# J.A.C.K. proprietary JMF deserializer
+# Tested of JMF 112 - JMF 122
 # JMFVertex struct was taken from https://twhl.info/wiki/page/Specification:_JMF
 
 from dataclasses import dataclass
 import struct
+
+# JMF 112 - Jackhammer 1.0.155  (https://www.moddb.com/groups/jackhammer-my-favorite-level-editor/downloads/jackhammer-win32)
+# JMF XXX - Jackhammer 1.0.320  (https://www.moddb.com/games/half-life/downloads/jackhammer-11320-alpha-slackware-64-bit)
+# JMF 115 - Jackhammer 1.1.500  (https://www.moddb.com/groups/jackhammer-my-favorite-level-editor/downloads/jackhammer-11500-windows1)
+# JMF 115 - Jackhammer 1.1.700  (https://www.moddb.com/games/gunman-chronicles/downloads/jackhammer-11700-windows)
+# JMF 119 - Jackhammer 1.1.855  (https://www.moddb.com/games/gunman-chronicles/downloads/jackhammer-11855-windows)
+# JMF 121 - J.A.C.K.   1.1.1064 (https://www.moddb.com/games/gunman-chronicles/downloads/jackhammer-111064-windows)
+# JMF 122 - J.A.C.K.   1.1.3773 (https://www.moddb.com/games/half-life/downloads/jack-113773-windows)
 
 class DataReader:
 	def __init__( self, buf: bytes ):
@@ -34,7 +42,7 @@ class JMFString:
 	def __init__( self, dataReader: DataReader ):
 		self.length = dataReader.read( "<i" )
 
-		if ( self.length != -1 ): # Length can be -1 this means we need to skip reading the string data
+		if self.length != -1: # Length can be -1 this means we need to skip reading the string data
 			self.string = dataReader.read( f"<{self.length}s" ).decode( "utf-8", errors="ignore" )
 
 	def __str__( self ):
@@ -132,7 +140,12 @@ class JMFVisGroup:
 		self.groupId = dataReader.read( "<i" )
 		self.editorColor = JMFColor( dataReader )
 		self.isVisible = dataReader.read( "<c" )[0]
-		assert( self.isVisible >= 0 and self.isVisible <= 1 )
+		# SanyaSho:
+		# JMF 112 (1.0.115) wrote '80' here but the value is still written as 1 byte
+		# JMF 115 (1.1.500) wrote '0' when visgroup was visible
+		# JMF 115 (1.1.700) wrote '1'
+		if jmfVersion > 112:
+			assert 0 <= self.isVisible <= 1, "Expected to have a BOOL value" # isVisible >= 0 && isVisible <= 1
 
 @dataclass
 class JMFCamera:
@@ -211,10 +224,11 @@ class JMFEntityParams:
 	sequence: int = 0
 	framerate: float = 0
 	scale: float = 0
-	radius: float = 0
+	radius: float = None # Since JMF 114
 	#int[7]
 
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		# JMF < 114 is 16 bytes (everything else is 0'd); JMF >= 114 is 48 bytes
 		self.body = dataReader.read( "<H" )
 		self.skin = dataReader.read( "<H" )
 		self.sequence = dataReader.read( "<I" )
@@ -234,10 +248,11 @@ class JMFTexDef:
 	rotation: float = 0 # Texture rotation degree
 	textureAlignmentFlags: int = 0 # 1 - World-only; 3 - World + Face
 	#int[3]
-	surfaceFlags: int = 0
+	surfaceFlags: int = None # Since JMF 117
 	textureName: str = None # Texture name
 
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		# JMF <= 117 is 124 bytes; JMF > 117 is 128 bytes
 		self.rightAxis = JMFVector3D( dataReader )
 		self.xShift = dataReader.read( "<f" )
 		self.bottomAxis = JMFVector3D( dataReader )
@@ -246,7 +261,8 @@ class JMFTexDef:
 		self.rotation = dataReader.read( "<f" )
 		self.textureAlignmentFlags = dataReader.read( "<I" )
 		dataReader.read( "<12c" ) # int[3]
-		self.surfaceFlags = dataReader.read( "<I" )
+		if jmfVersion > 117: # That's where the extra 4 bytes from
+			self.surfaceFlags = dataReader.read( "<I" )
 		self.textureName = dataReader.read( "<64s" ).decode( "utf-8", errors="ignore" )
 
 @dataclass
@@ -285,10 +301,7 @@ class JMFFace:
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
 		self.faceFlags = dataReader.read( "<I" )
 		self.vertexCount = dataReader.read( "<I" )
-		if jmfVersion <= 117: # 124 bytes
-			print( "TODO: unsupported texdef parsing for JMF117" )
-		else: # 128 bytes
-			self.texDef = JMFTexDef( dataReader, jmfVersion )
+		self.texDef = JMFTexDef( dataReader, jmfVersion )
 		self.surfaceData = JMFSurfaceData( dataReader, jmfVersion )
 		self.vertices = []
 		for i in range( 0, self.vertexCount ):
@@ -348,19 +361,21 @@ class JMFEntity:
 	parentGroupId: int = 0
 	editorColor: JMFColor = None
 
-	key_spawnflags: JMFString = None
-	key_origin: JMFString = None		# JMF >= 113
-	key_angles: JMFString = None		# JMF >= 113
-	key_scale: JMFString = None			# JMF >= 113
-	key_target: JMFString = None		# JMF >= 116
-	key_targetname: JMFString = None	# JMF >= 116
-	key_skyname: JMFString = None		# JMF >= 117
-	key_model_1: JMFString = None		# JMF >= 119
-	key_model_2: JMFString = None		# JMF >= 119
-	key_texture: JMFString = None		# JMF >= 119
-	key_model_3: JMFString = None		# JMF >= 119
-	key_model_4: JMFString = None		# JMF >= 119
-	key_script: JMFString = None		# JMF >= 121
+	# Possible keys:
+	# "spawnflags"
+	# "origin"			# JMF >= 113
+	# "angles"			# JMF >= 113
+	# "scale"			# JMF >= 113
+	# "targetname"		# JMF >= 116
+	# "target"			# JMF >= 116
+	# "skyname"			# JMF >= 117
+	# "model"			# JMF >= 119
+	# "model"			# JMF >= 119
+	# "texture"			# JMF >= 119
+	# "model"			# JMF >= 119
+	# "model"			# JMF >= 119
+	# "script"			# JMF >= 121
+	keys: list[JMFString] = None
 
 	spawnflags: int = 0
 	angles: JMFVector3D = None
@@ -386,25 +401,35 @@ class JMFEntity:
 		self.parentGroupId = dataReader.read( "<I" )
 		self.editorColor = JMFColor( dataReader )
 
-		self.key_spawnflags = JMFString( dataReader )
+		self.keys = []
+		self.keys.append( JMFString( dataReader ) )		# "spawnflags"
+		expectedKeys = 1
 		if jmfVersion >= 113:
-			self.key_origin = JMFString( dataReader )
-			self.key_angles = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "origin"
+			self.keys.append( JMFString( dataReader ) )	# "angles"
 			# askForVersion113BugWorkaround
-			self.key_scale = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "scale"
+			expectedKeys += 3
 		if jmfVersion >= 116:
-			self.key_targetname = JMFString( dataReader )
-			self.key_target = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "targetname"
+			self.keys.append( JMFString( dataReader ) )	# "target"
+			expectedKeys += 2
 		if jmfVersion >= 117:
-			self.key_skyname = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "skyname"
+			expectedKeys += 1
 		if jmfVersion >= 119:
-			self.key_model_1 = JMFString( dataReader )
-			self.key_model_2 = JMFString( dataReader )
-			self.key_texture = JMFString( dataReader )
-			self.key_model_3 = JMFString( dataReader )
-			self.key_model_4 = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "model"
+			self.keys.append( JMFString( dataReader ) )	# "model"
+			self.keys.append( JMFString( dataReader ) )	# "texture"
+			self.keys.append( JMFString( dataReader ) )	# "model"
+			self.keys.append( JMFString( dataReader ) )	# "model"
+			expectedKeys += 5
 		if jmfVersion >= 121:
-			self.key_script = JMFString( dataReader )
+			self.keys.append( JMFString( dataReader ) )	# "script"
+			expectedKeys += 1
+
+		# Validate the JMF, if you hit this then you probably have a broken JMF 113
+		assert len( self.keys ) == expectedKeys, f"JMF {jmfVersion}: expected {expectedKeys} keys, got {len(self.keys)}"
 
 		self.spawnflags = dataReader.read( "<I" )
 		self.angles = JMFVector3D( dataReader )
@@ -412,14 +437,11 @@ class JMFEntity:
 		# Entity RenderData
 		self.renderData = JMFEntityRenderData( dataReader, jmfVersion )
 
-		if jmfVersion <= 114: # 16 bytes
-			print( "TODO: unsupported entity kv parsing for JMF114" )
-			print( dataReader.read( "<16c" ) )
-		else: # 48 bytes
-			self.params = JMFEntityParams( dataReader, jmfVersion )
+		# Entity Params
+		self.params = JMFEntityParams( dataReader, jmfVersion )
 
 		self.keyValueCount = dataReader.read( "<I" )
-		assert( self.keyValueCount < 32000 )
+		assert self.keyValueCount < 32000, "Reached maximum KeyValue limit (32000)"
 
 		self.keyValues = []
 		for i in range( 0, self.keyValueCount ):
@@ -470,16 +492,16 @@ if __name__ == "__main__":
 
 	# Magic
 	jmfHeader.magic = dataReader.read( "<I" )
-	assert( jmfHeader.magic == 0x464D484A ) # LE JHMF
+	assert jmfHeader.magic == 0x464D484A, f"Wrong header magic {hex( jmfHeader.magic )}" # LE JHMF
 
 	# Version
 	jmfHeader.version = dataReader.read( "<I" )
-	assert( jmfHeader.version == 122 )
+	assert 110 <= jmfHeader.version <= 122, f"Version {jmfHeader.version} is not supported!" # ver >= 110 && ver <= 122
 
 	# Export path (Since JMF114)
 	if jmfHeader.version >= 114:
 		jmfHeader.hasExportPath = dataReader.read( "<I" )
-		assert( 0 <= jmfHeader.hasExportPath <= 1 )
+		assert 0 <= jmfHeader.hasExportPath <= 1, "Expected to have a BOOL value" # b >= 0 && b <= 1
 
 		if jmfHeader.hasExportPath != 0:
 			jmfHeader.exportPath = JMFString( dataReader )
