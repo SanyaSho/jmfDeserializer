@@ -205,7 +205,7 @@ class JMFPath:
 			self.nodes.append( JMFNode( dataReader, jmfVersion ) )
 
 @dataclass
-class JMFEntityRenderData:
+class JMFEntityRenderMode:
 	# Normal		- 256		0b100000000				[8]
     # Color/Texture	- 262245	0b1000000000001100101	[0, 2, 5, 6, 18]
     # Glow/Additive	- 37		0b100101				[0, 2, 5]
@@ -222,7 +222,7 @@ class JMFEntityRenderData:
 		self.renderFx = dataReader.read( "<I" )
 
 @dataclass
-class JMFEntityParams:
+class JMFEntityState:
 	body: int = 0 # short in C
 	skin: int = 0 # short in C
 	sequence: int = 0
@@ -244,33 +244,49 @@ class JMFEntityParams:
 
 @dataclass
 class JMFTexDef:
-	rightAxis: JMFVector3D = None
+	UAxis: JMFVector3D = None
 	xShift: float = 0 # Texture X shift
-	bottomAxis: JMFVector3D = None
+
+	VAxis: JMFVector3D = None
 	yShift: float = 0 # Texture Y shift
+
 	scale: JMFVector2D = None # Texture scale
-	rotation: float = 0 # Texture rotation degree
+
+	rotate: float = 0 # Texture rotation degree
+
 	textureAlignmentFlags: int = 0 # 1 - World-only; 3 - World + Face
-	#int[3]
-	surfaceFlags: int = None # Since JMF 117
+
+	value: int = 0 # Some value used by Q2 or if game profile has 1<<4 set
+	lightmapScale: int = 0 # Lightmap scale value like in Source (visible only if game profile has 1<<18 set)
+	surfaceFlags: int = 0
+	contentFlags: int = None # Since JMF 117
+
 	textureName: str = None # Texture name
 
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
 		# JMF <= 117 is 124 bytes; JMF > 117 is 128 bytes
-		self.rightAxis = JMFVector3D( dataReader )
+		self.UAxis = JMFVector3D( dataReader )
 		self.xShift = dataReader.read( "<f" )
-		self.bottomAxis = JMFVector3D( dataReader )
+
+		self.VAxis = JMFVector3D( dataReader )
 		self.yShift = dataReader.read( "<f" )
+
 		self.scale = JMFVector2D( dataReader )
-		self.rotation = dataReader.read( "<f" )
+
+		self.rotate = dataReader.read( "<f" )
+
 		self.textureAlignmentFlags = dataReader.read( "<I" )
-		dataReader.read( "<12c" ) # int[3]
+
+		self.value = dataReader.read( "<I" )
+		self.lightmapScale = dataReader.read( "<I" )
+		self.surfaceFlags = dataReader.read( "<I" )
 		if jmfVersion > 117: # That's where the extra 4 bytes from
-			self.surfaceFlags = dataReader.read( "<I" )
+			self.contentFlags = dataReader.read( "<I" )
+
 		self.textureName = dataReader.read( "<64s" ).decode( "utf-8", errors="ignore" )
 
 @dataclass
-class JMFSurfaceData:
+class JMFPlane:
 	normal: JMFVector3D = None
 	dist: float = None
 	alignedAxis: int = 0
@@ -298,7 +314,7 @@ class JMFFace:
 
 	texDef: JMFTexDef = None
 
-	surfaceData: JMFSurfaceData = None
+	plane: JMFPlane = None
 
 	vertices: list[JMFVertex] = None
 
@@ -306,20 +322,85 @@ class JMFFace:
 		self.faceFlags = dataReader.read( "<I" )
 		self.vertexCount = dataReader.read( "<I" )
 		self.texDef = JMFTexDef( dataReader, jmfVersion )
-		self.surfaceData = JMFSurfaceData( dataReader, jmfVersion )
+		self.plane = JMFPlane( dataReader, jmfVersion )
 		self.vertices = []
 		for i in range( 0, self.vertexCount ):
 			self.vertices.append( JMFVertex( dataReader, jmfVersion ) )
 
 @dataclass
-class JMFMesh:
+class JMFPatchData:
+	position: JMFVector3D = None
+	normal: JMFVector3D = None
+	uv: JMFVector2D = None
+	#int[1]
+
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
-		print( "ERROR: Meshes are not supported!" )
-		pass
+		self.position = JMFVector3D( dataReader )
+		self.normal = JMFVector3D( dataReader )
+		self.uv = JMFVector2D( dataReader )
+		dataReader.read( "<I" )
+
+@dataclass
+class JMFPatch:
+	numColumns: int = 0
+	numRows: int = 0
+
+	texDef: JMFTexDef = None
+
+	editorFlags: int = 0
+
+	patchData: list[list[JMFPatchData]] = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.numColumns = dataReader.read( "<I" )
+		self.numRows = dataReader.read( "<I" )
+
+		self.texDef = JMFTexDef( dataReader, jmfVersion )
+
+		self.editorFlags = dataReader.read( "<I" )
+
+		self.patchData = []
+		for i in range( 0, 32 ):
+			row = []
+			for j in range( 0, 32 ):
+				row.append( JMFPatchData( dataReader, jmfVersion ) )
+			self.patchData.append( row )
+
+@dataclass
+class JMFOverlayData:
+	position: JMFVector3D = None
+	uv: JMFVector2D = None
+	#int[1]
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.position = JMFVector3D( dataReader )
+		self.uv = JMFVector2D( dataReader )
+		dataReader.read( "<I" )
+
+@dataclass
+class JMFOverlay:
+	texDef: JMFTexDef = None
+
+	editorFlags: int = 0
+
+	plane: JMFPlane = None
+
+	overlayData: list[JMFOverlayData] = 0
+
+	def __init__( self, dataReader: DataReader, jmfVersion: int ):
+		self.texDef = JMFTexDef( dataReader, jmfVersion )
+
+		self.editorFlags = dataReader.read( "<I" )
+
+		self.plane = JMFPlane( dataReader, jmfVersion )
+
+		self.overlayData = []
+		for i in range( 0, 4 ):
+			self.overlayData.append( JMFOverlayData( dataReader, jmfVersion ) )
 
 @dataclass
 class JMFBrush:
-	meshCount: int = 0
+	patchCount: int = 0
 
 	editorFlags: int = 0
 	groupId: int = 0
@@ -332,10 +413,11 @@ class JMFBrush:
 	faceCount: int = 0
 	faces: list[JMFFace] = None
 
-	meshes: list[JMFMesh] = None
+	patch: JMFPatch = None
+	overlay: JMFOverlay = None
 
 	def __init__( self, dataReader: DataReader, jmfVersion: int ):
-		self.meshCount = dataReader.read( "<I" )
+		self.patchCount = dataReader.read( "<I" )
 
 		self.editorFlags = dataReader.read( "<I" )
 		self.groupId = dataReader.read( "<I" )
@@ -352,9 +434,11 @@ class JMFBrush:
 		for i in range( 0, self.faceCount ):
 			self.faces.append( JMFFace( dataReader, jmfVersion ) )
 
-		self.meshes = []
-		for i in range( 0, self.meshCount ):
-			self.meshes.append( JMFMesh( dataReader, jmfVersion ) )
+		if self.patchCount == 1:
+			self.patch = JMFPatch( dataReader, jmfVersion )
+
+		if self.patchCount == 2:
+			self.overlay = JMFOverlay( dataReader, jmfVersion )
 
 @dataclass
 class JMFEntity:
@@ -384,9 +468,9 @@ class JMFEntity:
 	spawnflags: int = 0
 	angles: JMFVector3D = None
 
-	renderData: JMFEntityRenderData = None
+	renderMode: JMFEntityRenderMode = None
 
-	params: JMFEntityParams = None
+	entityState: JMFEntityState = None
 
 	keyValueCount: int = 0
 	keyValues: list[JMFKeyValue] = None
@@ -438,11 +522,11 @@ class JMFEntity:
 		self.spawnflags = dataReader.read( "<I" )
 		self.angles = JMFVector3D( dataReader )
 
-		# Entity RenderData
-		self.renderData = JMFEntityRenderData( dataReader, jmfVersion )
+		# Entity RenderMode
+		self.renderMode = JMFEntityRenderMode( dataReader, jmfVersion )
 
 		# Entity Params
-		self.params = JMFEntityParams( dataReader, jmfVersion )
+		self.entityState = JMFEntityState( dataReader, jmfVersion )
 
 		self.keyValueCount = dataReader.read( "<I" )
 		assert self.keyValueCount < 32000, "Reached maximum KeyValue limit (32000)"
